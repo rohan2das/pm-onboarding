@@ -1,0 +1,36 @@
+# Environment & Secrets (NEVER commit secrets or API keys)
+.env
+.env.local
+.env.*
+!.env.example
+
+# Python & Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+*.log
+
+# Node.js & Frontend Build Outputs
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+*.local
+
+# Generated Uploads & Output Files (Prevents committing user files)
+backend/data/input_docs/*
+!backend/data/input_docs/sample_sow.pdf
+backend/output/prefilled_templates/*.xlsx
+!backend/output/prefilled_templates/.gitkeep
+
+# IDE & System Files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
