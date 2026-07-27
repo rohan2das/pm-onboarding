@@ -2,12 +2,14 @@
 import os
 import sys
 import time
+import json
 import logging
 from datetime import datetime
 from typing import Optional
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, status
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sse_starlette.sse import EventSourceResponse
 
 # Add src directory to sys.path
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
@@ -17,6 +19,9 @@ from core.llm.factory import LLMFactory
 from core.llm.ollama_provider import OllamaProvider
 from core.excel_writer import append_to_template
 from core.metrics import compute_extraction_metrics
+from core.rag.chunker import chunk_document
+from core.rag.vector_store import DocumentVectorStore
+from core.rag.batch_extractor import BatchExtractor
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -26,8 +31,8 @@ logger = logging.getLogger("api")
 
 app = FastAPI(
     title="PM Onboarding API",
-    description="Backend service for automated Project Management document parsing, LLM extraction, and Excel template population.",
-    version="1.0.0"
+    description="Backend service for automated Project Management document parsing, RAG-based LLM extraction, and Excel template population.",
+    version="2.0.0"
 )
 
 # Enable CORS for React frontend
@@ -53,7 +58,7 @@ DEFAULT_TEMPLATE_PATH = os.path.join(TEMPLATES_DIR, "onbpardingTemplate.xlsx")
 
 @app.get("/")
 def read_root():
-    return {"message": "PM Onboarding Automated Pipeline API is running."}
+    return {"message": "PM Onboarding Automated Pipeline API v2.0 (RAG Batched) is running."}
 
 
 @app.get("/api/providers")
@@ -63,7 +68,7 @@ def get_providers():
     """
     ollama_models = OllamaProvider.list_models()
     gemini_key_present = bool(os.environ.get("GEMINI_API_KEY"))
-    
+
     return {
         "providers": [
             {
@@ -83,7 +88,7 @@ def get_providers():
                         "id": "gemini-2.5-flash",
                         "name": "Gemini 2.5 Flash",
                         "speed": "Ultra Fast",
-                        "est_time": "~3-8 seconds",
+                        "est_time": "~3-8 seconds per batch",
                         "badge_color": "blue"
                     }
                 ]
@@ -92,14 +97,15 @@ def get_providers():
     }
 
 
-@app.post("/api/process")
-async def process_document(
+@app.post("/api/process-stream")
+async def process_document_stream(
     file: UploadFile = File(...),
     provider: str = Form("local"),
     model_name: Optional[str] = Form(None)
 ):
     """
-    Uploads document, runs 3-stage extraction pipeline, and generates populated Excel file.
+    SSE streaming endpoint: uploads document, runs RAG-based batched extraction pipeline,
+    and streams real-time progress events to the frontend.
     """
     filename = file.filename
     if not filename.lower().endswith(('.pdf', '.docx', '.doc')):
@@ -108,11 +114,11 @@ async def process_document(
             detail="Unsupported file format. Only .pdf, .docx, and .doc files are supported."
         )
 
-    # 1. Save uploaded file with timestamp (YYYYMMDD_HHMMSS_filename)
+    # Save uploaded file with timestamp
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     saved_filename = f"{timestamp}_{filename}"
     file_path = os.path.join(INPUT_DOCS_DIR, saved_filename)
-    
+
     try:
         content = await file.read()
         with open(file_path, "wb") as f:
@@ -121,26 +127,228 @@ async def process_document(
         logger.error(f"File save error: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to save uploaded file: {str(e)}")
 
+    # Prepare output path
+    base_name = os.path.splitext(filename)[0]
+    output_filename = f"processed_{timestamp}_{base_name}.xlsx"
+    output_file_path = os.path.join(OUTPUT_DIR, output_filename)
+
+    if not os.path.exists(DEFAULT_TEMPLATE_PATH):
+        raise HTTPException(status_code=500, detail=f"Master Excel template missing at: {DEFAULT_TEMPLATE_PATH}")
+
+    # Capture closure variables for the generator
+    _file_path = file_path
+    _provider = provider
+    _model_name = model_name
+    _output_file_path = output_file_path
+    _output_filename = output_filename
+    _filename = filename
+    _saved_filename = saved_filename
+    _timestamp = timestamp
+
+    async def event_generator():
+        vector_store = None
+        try:
+            # --- Stage 1: Document Parsing ---
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "parsing",
+                    "status": "processing",
+                    "message": "Parsing document text..."
+                })
+            }
+
+            stage1_start = time.time()
+            document_text = parse_document(_file_path)
+            stage1_duration = round(time.time() - stage1_start, 2)
+
+            if not document_text.strip():
+                yield {
+                    "event": "error",
+                    "data": json.dumps({"message": "Extracted document text is empty."})
+                }
+                return
+
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "parsing",
+                    "status": "completed",
+                    "duration_sec": stage1_duration,
+                    "message": f"Parsed {len(document_text)} characters"
+                })
+            }
+
+            # --- Stage 2: Chunking & Embedding ---
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "embedding",
+                    "status": "processing",
+                    "message": "Chunking document and building vector index..."
+                })
+            }
+
+            stage2_start = time.time()
+            chunks = chunk_document(document_text, chunk_size=500, overlap=50)
+            vector_store = DocumentVectorStore(embedding_model="nomic-embed-text", provider="ollama")
+            chunk_count = vector_store.ingest(chunks)
+            stage2_duration = round(time.time() - stage2_start, 2)
+
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "embedding",
+                    "status": "completed",
+                    "duration_sec": stage2_duration,
+                    "message": f"Indexed {chunk_count} document chunks"
+                })
+            }
+
+            # --- Stage 3: Batched AI Extraction ---
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "extraction",
+                    "status": "processing",
+                    "message": "Starting batched AI extraction (5 passes)..."
+                })
+            }
+
+            llm_instance = LLMFactory.get_provider(provider_type=_provider, model_name=_model_name)
+            extractor = BatchExtractor(
+                vector_store=vector_store,
+                provider=llm_instance,
+                top_k=8
+            )
+
+            merged_data = None
+            total_extraction_time = 0
+
+            for progress_event in extractor.extract_all():
+                event_type = progress_event.get("event")
+
+                if event_type == "batch":
+                    yield {
+                        "event": "batch",
+                        "data": json.dumps(progress_event)
+                    }
+                elif event_type == "extraction_complete":
+                    merged_data = progress_event.get("merged_data", {})
+                    total_extraction_time = progress_event.get("total_extraction_time_sec", 0)
+
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "extraction",
+                    "status": "completed",
+                    "duration_sec": total_extraction_time,
+                    "message": "All 5 batches completed"
+                })
+            }
+
+            # --- Stage 4: Excel Writing ---
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "excel",
+                    "status": "processing",
+                    "message": "Writing data to Excel template..."
+                })
+            }
+
+            stage4_start = time.time()
+            append_to_template(merged_data or {}, DEFAULT_TEMPLATE_PATH, _output_file_path)
+            stage4_duration = round(time.time() - stage4_start, 2)
+
+            yield {
+                "event": "stage",
+                "data": json.dumps({
+                    "stage": "excel",
+                    "status": "completed",
+                    "duration_sec": stage4_duration,
+                    "message": "Excel template populated"
+                })
+            }
+
+            # --- Compute Metrics & Final Event ---
+            metrics = compute_extraction_metrics(merged_data or {})
+            total_time = round(stage1_duration + stage2_duration + total_extraction_time + stage4_duration, 2)
+
+            yield {
+                "event": "complete",
+                "data": json.dumps({
+                    "status": "success",
+                    "filename": _filename,
+                    "saved_input_file": _saved_filename,
+                    "output_filename": _output_filename,
+                    "download_url": f"/api/download/{_output_filename}",
+                    "provider_used": _provider,
+                    "model_used": _model_name or ("llama3.1:8b" if _provider in ["local", "ollama"] else "gemini-2.5-flash"),
+                    "stages": [
+                        {"stage_id": "parsing", "name": "Document Parsing", "duration_sec": stage1_duration},
+                        {"stage_id": "embedding", "name": "Chunking & Embedding", "duration_sec": stage2_duration},
+                        {"stage_id": "extraction", "name": "Batched AI Extraction", "duration_sec": total_extraction_time},
+                        {"stage_id": "excel", "name": "Excel Generation", "duration_sec": stage4_duration},
+                    ],
+                    "total_processing_time_sec": total_time,
+                    "metrics": metrics
+                })
+            }
+
+        except Exception as e:
+            logger.error(f"Pipeline error: {e}")
+            yield {
+                "event": "error",
+                "data": json.dumps({"message": str(e)})
+            }
+        finally:
+            if vector_store:
+                vector_store.cleanup()
+
+    return EventSourceResponse(event_generator())
+
+
+# --- Legacy non-streaming endpoint (kept for backward compatibility) ---
+@app.post("/api/process")
+async def process_document(
+    file: UploadFile = File(...),
+    provider: str = Form("local"),
+    model_name: Optional[str] = Form(None)
+):
+    """
+    Non-streaming fallback endpoint. Uses the old single-pass extraction.
+    """
+    filename = file.filename
+    if not filename.lower().endswith(('.pdf', '.docx', '.doc')):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported file format. Only .pdf, .docx, and .doc files are supported."
+        )
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    saved_filename = f"{timestamp}_{filename}"
+    file_path = os.path.join(INPUT_DOCS_DIR, saved_filename)
+
+    try:
+        content = await file.read()
+        with open(file_path, "wb") as f:
+            f.write(content)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to save uploaded file: {str(e)}")
+
     # Stage 1: Document Parsing
     stage1_start = time.time()
-    try:
-        document_text = parse_document(file_path)
-    except Exception as e:
-        logger.error(f"Document parsing error: {e}")
-        raise HTTPException(status_code=400, detail=f"Failed to parse document: {str(e)}")
+    document_text = parse_document(file_path)
     stage1_duration = round(time.time() - stage1_start, 2)
 
     if not document_text.strip():
         raise HTTPException(status_code=400, detail="Extracted document text is empty.")
 
-    # Stage 2: AI Data Extraction
+    # Stage 2: AI Data Extraction (single-pass legacy)
     stage2_start = time.time()
-    try:
-        llm_instance = LLMFactory.get_provider(provider_type=provider, model_name=model_name)
-        extracted_data = llm_instance.extract(document_text)
-    except Exception as e:
-        logger.error(f"LLM extraction error: {e}")
-        raise HTTPException(status_code=500, detail=f"AI Data Extraction failed: {str(e)}")
+    llm_instance = LLMFactory.get_provider(provider_type=provider, model_name=model_name)
+    extracted_data = llm_instance.extract(document_text)
     stage2_duration = round(time.time() - stage2_start, 2)
 
     # Stage 3: Excel Writing
@@ -152,14 +360,9 @@ async def process_document(
     if not os.path.exists(DEFAULT_TEMPLATE_PATH):
         raise HTTPException(status_code=500, detail=f"Master Excel template missing at: {DEFAULT_TEMPLATE_PATH}")
 
-    try:
-        append_to_template(extracted_data, DEFAULT_TEMPLATE_PATH, output_file_path)
-    except Exception as e:
-        logger.error(f"Excel writing error: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate Excel file: {str(e)}")
+    append_to_template(extracted_data, DEFAULT_TEMPLATE_PATH, output_file_path)
     stage3_duration = round(time.time() - stage3_start, 2)
 
-    # Compute Extraction Metrics & Summary
     metrics = compute_extraction_metrics(extracted_data)
 
     return {

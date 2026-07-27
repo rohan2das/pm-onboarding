@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import ProviderSelector from './components/ProviderSelector';
 import FileUpload from './components/FileUpload';
@@ -6,7 +6,7 @@ import ProgressTracker from './components/ProgressTracker';
 import ProcessingStats from './components/ProcessingStats';
 import DownloadCard from './components/DownloadCard';
 import Footer from './components/Footer';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 
 export default function App() {
   const [apiConnected, setApiConnected] = useState(false);
@@ -15,9 +15,11 @@ export default function App() {
   const [modelName, setModelName] = useState('');
   const [selectedFile, setSelectedFile] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [activeStage, setActiveStage] = useState('parsing'); // parsing | extraction | excel | completed
+  const [activeStage, setActiveStage] = useState('parsing');
+  const [batchStatuses, setBatchStatuses] = useState([]);
   const [resultData, setResultData] = useState(null);
   const [processError, setProcessError] = useState(null);
+  const abortControllerRef = useRef(null);
 
   // Fetch backend providers on mount
   const fetchProviders = async () => {
@@ -27,8 +29,6 @@ export default function App() {
         const data = await res.json();
         setProvidersData(data);
         setApiConnected(true);
-
-        // Set default model name if local provider has models
         const local = data.providers?.find(p => p.id === 'local');
         if (local?.models?.length > 0) {
           setModelName(local.models[0].id);
@@ -63,6 +63,7 @@ export default function App() {
     setResultData(null);
     setIsProcessing(false);
     setActiveStage('parsing');
+    setBatchStatuses([]);
     setProcessError(null);
   };
 
@@ -72,6 +73,8 @@ export default function App() {
     setIsProcessing(true);
     setProcessError(null);
     setActiveStage('parsing');
+    setBatchStatuses([]);
+    setResultData(null);
 
     const formData = new FormData();
     formData.append('file', selectedFile);
@@ -80,39 +83,105 @@ export default function App() {
       formData.append('model_name', modelName);
     }
 
-    // Simulate stage progress transitions visually
-    const stage1Timer = setTimeout(() => {
-      setActiveStage('extraction');
-    }, 1200);
+    // Use Fetch API with ReadableStream to parse SSE events
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
 
     try {
-      const response = await fetch('/api/process', {
+      const response = await fetch('/api/process-stream', {
         method: 'POST',
         body: formData,
+        signal: abortController.signal,
       });
 
-      clearTimeout(stage1Timer);
-      setActiveStage('excel');
-
       if (!response.ok) {
-        const errDetail = await response.json().catch(() => ({ detail: 'Extraction pipeline error' }));
-        throw new Error(errDetail.detail || 'Failed to process document.');
+        const errDetail = await response.json().catch(() => ({ detail: 'Server error' }));
+        throw new Error(errDetail.detail || 'Failed to start processing.');
       }
 
-      const data = await response.json();
-      
-      // Brief delay to show Excel stage completed
-      setTimeout(() => {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        // Parse SSE events from the buffer
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || ''; // Keep the incomplete last line in the buffer
+
+        let currentEvent = null;
+
+        for (const line of lines) {
+          if (line.startsWith('event:')) {
+            currentEvent = line.substring(6).trim();
+          } else if (line.startsWith('data:')) {
+            const dataStr = line.substring(5).trim();
+            if (!dataStr) continue;
+
+            try {
+              const data = JSON.parse(dataStr);
+              handleSSEEvent(currentEvent || data.event, data);
+            } catch (parseErr) {
+              console.warn('SSE parse error:', parseErr, dataStr);
+            }
+            currentEvent = null;
+          }
+        }
+      }
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        console.log('Processing aborted by user.');
+      } else {
+        console.error('Stream error:', err);
+        setProcessError(err.message || 'An unexpected error occurred during document processing.');
+      }
+      setIsProcessing(false);
+    }
+  };
+
+  const handleSSEEvent = (eventType, data) => {
+    switch (eventType) {
+      case 'stage': {
+        const { stage, status } = data;
+        if (status === 'processing') {
+          setActiveStage(stage);
+        }
+        // When a stage completes, the next "processing" event will advance activeStage
+        break;
+      }
+
+      case 'batch': {
+        setBatchStatuses(prev => {
+          const existing = prev.find(b => b.batch_id === data.batch_id);
+          if (existing) {
+            return prev.map(b =>
+              b.batch_id === data.batch_id ? { ...b, ...data } : b
+            );
+          }
+          return [...prev, data];
+        });
+        break;
+      }
+
+      case 'complete': {
         setResultData(data);
         setActiveStage('completed');
         setIsProcessing(false);
-      }, 800);
+        break;
+      }
 
-    } catch (err) {
-      console.error('Process error:', err);
-      clearTimeout(stage1Timer);
-      setProcessError(err.message || 'An unexpected error occurred during document processing.');
-      setIsProcessing(false);
+      case 'error': {
+        setProcessError(data.message || 'Pipeline error occurred.');
+        setIsProcessing(false);
+        break;
+      }
+
+      default:
+        console.log('Unknown SSE event:', eventType, data);
     }
   };
 
@@ -127,7 +196,7 @@ export default function App() {
             AI-Powered PM Onboarding
           </h2>
           <p className="mt-3 text-sm text-slate-400">
-            Upload your Project SOW or Brief. Our AI automatically extracts roles, infrastructure, SLAs, milestones, and 12 core project domains directly into your pre-formatted Excel template.
+            Upload your Project SOW or Brief. Our RAG-powered AI extracts data across 12 PM domains in 5 focused batches for maximum accuracy.
           </p>
         </div>
 
@@ -172,6 +241,7 @@ export default function App() {
         {isProcessing && (
           <ProgressTracker
             activeStage={activeStage}
+            batchStatuses={batchStatuses}
             provider={provider}
             modelName={modelName}
           />

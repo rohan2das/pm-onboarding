@@ -1,24 +1,27 @@
 # 🚀 AI-Powered Project Management Onboarding Automation
 
-An end-to-end intelligent document processing application that parses Project SOWs, Briefs, and Contracts (`.pdf`, `.docx`), extracts structured data across 12 core Project Management domains using AI (Local Ollama or Google Gemini), and automatically populates a master Excel onboarding template with column-level completion metrics.
+An end-to-end intelligent document processing application that parses Project SOWs, Briefs, and Contracts (`.pdf`, `.docx`), chunks and indexes text using **RAG Vector Search** (ChromaDB + `nomic-embed-text`), extracts structured data across **12 core Project Management domains in 5 semantic passes**, and automatically populates a master Excel onboarding template with column-level completion metrics.
 
 ---
 
 ## 🛠️ Tech Stack
 
-* **Backend**: FastAPI, Python 3.10+, PyMuPDF (`fitz`), python-docx, openpyxl, Ollama SDK, Google GenAI SDK.
-* **Frontend**: React 18, Vite, TailwindCSS, Lucide Icons.
+* **Backend**: FastAPI, Python 3.10+, RAG (ChromaDB + `nomic-embed-text` / SentenceTransformers), PyMuPDF (`fitz`), python-docx, openpyxl, Ollama SDK, Google GenAI SDK, SSE-Starlette.
+* **Frontend**: React 18, Vite, TailwindCSS, Lucide Icons, Fetch ReadableStream (SSE Client).
 
 ---
 
 ## 🌟 Key Features
 
-* **Dual Extraction Engines**:
+* **RAG-Powered 5-Pass Batched Extraction**:
+  - Eliminates LLM hallucination on 30+ page SOW documents by splitting extraction into 5 semantic batches (People & Governance, Tech & Infrastructure, Communications, Quality & Process, Planning & Constraints).
+  - Retrieves only relevant document chunks per batch from ChromaDB vector store.
+* **Dual LLM Extraction Engines**:
   * **Local LLM (Ollama)**: 100% private processing with dynamic installed model selection (`llama3.1:8b`, etc.) and hardware latency hints.
   * **Cloud API (Google Gemini 2.5 Flash)**: High-speed, high-accuracy cloud extraction.
+* **Real-Time SSE Progress Streaming**: Server-Sent Events push live progress updates to the UI, showing which stage and semantic batch is currently being processed.
 * **Drag-and-Drop File Upload**: Supports PDF (`.pdf`) and Word (`.docx`, `.doc`) documents.
-* **Stage Progress Tracker**: Live progress indicators for *Text Extraction* → *AI Processing* → *Excel Generation*.
-* **Column-Based Analytics Dashboard**: Measures distinct schema columns filled out of 78 total target columns across 12 PM template sheets.
+* **Column-Based Analytics Dashboard**: Measures distinct schema columns filled out of **78 total target columns** across all 12 PM template sheets.
 * **One-Click Download**: Generates timestamped output files (`processed_YYYYMMDD_HHMMSS_<filename>.xlsx`).
 
 ---
@@ -28,7 +31,7 @@ An end-to-end intelligent document processing application that parses Project SO
 ### Prerequisites
 * Python 3.10+
 * Node.js 18+ & npm
-* *(Optional for Local AI)* [Ollama](https://ollama.com/) installed and running locally (`ollama pull llama3.1:8b`)
+* *(Optional for Local AI)* [Ollama](https://ollama.com/) installed and running locally (`ollama pull llama3.1:8b` and `ollama pull nomic-embed-text`)
 
 ### 1. Backend Setup
 1. Navigate to the `backend/` directory:
@@ -91,17 +94,18 @@ pm-onboarding/
 │   ├── src/
 │   │   ├── core/
 │   │   │   ├── llm/           # Modular LLM providers (Ollama, Gemini, Factory)
+│   │   │   ├── rag/           # RAG Module (chunker, vector_store, batch_config, batch_extractor)
 │   │   │   ├── document_parser.py
 │   │   │   ├── excel_writer.py
 │   │   │   └── metrics.py     # Column-based metrics calculator
-│   │   ├── api.py             # FastAPI REST endpoints
+│   │   ├── api.py             # FastAPI REST & SSE streaming endpoints
 │   │   ├── mapping.py         # Excel column mapping registry
 │   │   └── schema.py          # Pydantic domain models
 │   ├── .env.example
 │   └── requirements.txt
 ├── frontend/                  # React + TailwindCSS application
 │   ├── src/
-│   │   ├── components/        # Header, ProviderSelector, FileUpload, ProgressTracker, etc.
+│   │   ├── components/        # Header, ProviderSelector, FileUpload, ProgressTracker, ProcessingStats, DownloadCard, Footer
 │   │   ├── App.jsx
 │   │   └── main.jsx
 │   ├── index.html
