@@ -15,6 +15,8 @@ from sse_starlette.sse import EventSourceResponse
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from core.document_parser import parse_document
+from core.ocr import is_tesseract_available
+
 from core.llm.factory import LLMFactory
 from core.llm.ollama_provider import OllamaProvider
 from core.excel_writer import append_to_template
@@ -149,17 +151,19 @@ async def process_document_stream(
         vector_store = None
         try:
             # --- Stage 1: Document Parsing ---
+            ocr_active = is_tesseract_available()
+            parse_msg = "Parsing document text & OCR extraction..." if ocr_active else "Parsing document text..."
             yield {
                 "event": "stage",
                 "data": json.dumps({
                     "stage": "parsing",
                     "status": "processing",
-                    "message": "Parsing document text..."
+                    "message": parse_msg
                 })
             }
 
             stage1_start = time.time()
-            document_text = parse_document(_file_path)
+            document_text = parse_document(_file_path, enable_ocr=True)
             stage1_duration = round(time.time() - stage1_start, 2)
 
             if not document_text.strip():
@@ -175,9 +179,10 @@ async def process_document_stream(
                     "stage": "parsing",
                     "status": "completed",
                     "duration_sec": stage1_duration,
-                    "message": f"Parsed {len(document_text)} characters"
+                    "message": f"Parsed {len(document_text)} characters (OCR: {'enabled' if ocr_active else 'disabled/unavailable'})"
                 })
             }
+
 
             # --- Stage 2: Chunking & Embedding ---
             yield {

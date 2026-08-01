@@ -14,7 +14,9 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
+temp_test_ocr/
 *.log
+
 
 # Node.js & Frontend Build Outputs
 node_modules/

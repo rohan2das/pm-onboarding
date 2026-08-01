@@ -20,9 +20,12 @@ An end-to-end intelligent document processing application that parses Project SO
   * **Local LLM (Ollama)**: 100% private processing with dynamic installed model selection (`llama3.1:8b`, etc.) and hardware latency hints.
   * **Cloud API (Google Gemini 2.5 Flash)**: High-speed, high-accuracy cloud extraction.
 * **Real-Time SSE Progress Streaming**: Server-Sent Events push live progress updates to the UI, showing which stage and semantic batch is currently being processed.
+* **OCR-Enhanced Text Extraction**:
+  - Automatically parses text from scanned PDFs, embedded images, charts, and flow diagrams in `.pdf` and `.docx` files using `pytesseract` and `Pillow`.
 * **Drag-and-Drop File Upload**: Supports PDF (`.pdf`) and Word (`.docx`, `.doc`) documents.
 * **Column-Based Analytics Dashboard**: Measures distinct schema columns filled out of **78 total target columns** across all 12 PM template sheets.
 * **One-Click Download**: Generates timestamped output files (`processed_YYYYMMDD_HHMMSS_<filename>.xlsx`).
+
 
 ---
 
