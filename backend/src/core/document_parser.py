@@ -9,7 +9,7 @@ from core.ocr import extract_text_from_image, extract_text_from_image_bytes, is_
 logger = logging.getLogger("document_parser")
 
 
-def parse_document(file_path: str, enable_ocr: bool = True, min_text_threshold: int = 1000) -> str:
+def parse_document(file_path: str, enable_ocr: bool = True, min_text_threshold: int = 100) -> str:
     """
     Parses PDF and Word (.docx/.doc) documents into text.
     If enable_ocr is True and Tesseract is available:

@@ -1,10 +1,19 @@
 import React, { useState, useRef } from 'react';
 import { UploadCloud, FileText, X, AlertCircle, ArrowRight } from 'lucide-react';
 
-export default function FileUpload({ onFileSelect, selectedFile, onClearFile, onProcess, isProcessing }) {
+export default function FileUpload({ 
+  onFileSelect, 
+  selectedFile, 
+  onClearFile, 
+  onStartProcess, 
+  onProcess, 
+  isProcessing 
+}) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const fileInputRef = useRef(null);
+
+  const handleProcessClick = onStartProcess || onProcess;
 
   const handleDragOver = (e) => {
     e.preventDefault();
@@ -127,7 +136,7 @@ export default function FileUpload({ onFileSelect, selectedFile, onClearFile, on
       {/* Start Extraction Action Button */}
       {selectedFile && !isProcessing && (
         <button
-          onClick={onProcess}
+          onClick={handleProcessClick}
           className="mt-4 w-full py-3 px-4 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-medium text-sm rounded-xl shadow-lg shadow-indigo-600/25 flex items-center justify-center space-x-2 transition-all transform active:scale-[0.99]"
           id="start-process-btn"
         >

@@ -6,7 +6,7 @@ An end-to-end intelligent document processing application that parses Project SO
 
 ## 🛠️ Tech Stack
 
-* **Backend**: FastAPI, Python 3.10+, RAG (ChromaDB + `nomic-embed-text` / SentenceTransformers), PyMuPDF (`fitz`), python-docx, openpyxl, Ollama SDK, Google GenAI SDK, SSE-Starlette.
+* **Backend**: FastAPI, Python 3.10+, RAG (ChromaDB + `nomic-embed-text` / SentenceTransformers), PyMuPDF (`fitz`), python-docx, openpyxl, OpenAI SDK (Azure OpenAI), Google GenAI SDK, Ollama SDK, Pydantic Settings, SSE-Starlette.
 * **Frontend**: React 18, Vite, TailwindCSS, Lucide Icons, Fetch ReadableStream (SSE Client).
 
 ---
@@ -16,16 +16,22 @@ An end-to-end intelligent document processing application that parses Project SO
 * **RAG-Powered 5-Pass Batched Extraction**:
   - Eliminates LLM hallucination on 30+ page SOW documents by splitting extraction into 5 semantic batches (People & Governance, Tech & Infrastructure, Communications, Quality & Process, Planning & Constraints).
   - Retrieves only relevant document chunks per batch from ChromaDB vector store.
-* **Dual LLM Extraction Engines**:
+* **Plug-and-Play Multi-LLM Provider Engine**:
   * **Local LLM (Ollama)**: 100% private processing with dynamic installed model selection (`llama3.1:8b`, etc.) and hardware latency hints.
   * **Cloud API (Google Gemini 2.5 Flash)**: High-speed, high-accuracy cloud extraction.
-* **Real-Time SSE Progress Streaming**: Server-Sent Events push live progress updates to the UI, showing which stage and semantic batch is currently being processed.
+  * **Enterprise Cloud (Microsoft Azure OpenAI)**: Plug-and-play Azure OpenAI integration (`gpt-4o`, `gpt-4o-mini`) using structured Pydantic output parsing.
+* **Resilient SSE Streaming with Heartbeats**:
+  - Server-Sent Events push live progress updates to the UI.
+  - Includes a 5-second SSE heartbeat ping mechanism to prevent Vite proxy and browser TCP timeouts during long document extraction passes.
+* **Security & Production Guardrails**:
+  - **Flexible Soft Auth**: Optional Bearer token authentication (`API_SECRET_KEY`) with constant-time verification (`secrets.compare_digest`).
+  - **Upload Limits**: 25MB file size cap and strict MIME type / file extension validation (`.pdf`, `.docx`, `.doc`).
+  - **CORS Protection**: Environment-controlled allowed origins.
 * **OCR-Enhanced Text Extraction**:
   - Automatically parses text from scanned PDFs, embedded images, charts, and flow diagrams in `.pdf` and `.docx` files using `pytesseract` and `Pillow`.
 * **Drag-and-Drop File Upload**: Supports PDF (`.pdf`) and Word (`.docx`, `.doc`) documents.
 * **Column-Based Analytics Dashboard**: Measures distinct schema columns filled out of **78 total target columns** across all 12 PM template sheets.
 * **One-Click Download**: Generates timestamped output files (`processed_YYYYMMDD_HHMMSS_<filename>.xlsx`).
-
 
 ---
 
@@ -58,7 +64,9 @@ An end-to-end intelligent document processing application that parses Project SO
      ```bash
      cp .env.example .env
      ```
-   * Set your `GEMINI_API_KEY` in `.env` if using Cloud Extraction.
+   * Set `GEMINI_API_KEY` for Google Gemini extraction.
+   * *(Optional for Azure)* Set `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, and `AZURE_OPENAI_DEPLOYMENT_NAME` for Microsoft Azure OpenAI.
+   * *(Optional for Security)* Set `API_SECRET_KEY` to enable Bearer token authentication (leave blank for local dev mode).
 
 5. Start the FastAPI server:
    ```bash
@@ -90,29 +98,37 @@ An end-to-end intelligent document processing application that parses Project SO
 pm-onboarding/
 ├── backend/
 │   ├── data/
-│   │   ├── input_docs/        # Uploaded input documents
-│   │   └── templates/         # Master Excel onboarding template
+│   │   ├── input_docs/          # Uploaded input documents
+│   │   └── templates/           # Master Excel onboarding template
 │   ├── output/
 │   │   └── prefilled_templates/ # Generated output Excel files
 │   ├── src/
 │   │   ├── core/
-│   │   │   ├── llm/           # Modular LLM providers (Ollama, Gemini, Factory)
-│   │   │   ├── rag/           # RAG Module (chunker, vector_store, batch_config, batch_extractor)
+│   │   │   ├── llm/             # Modular LLM providers (Ollama, Gemini, Azure OpenAI, Factory)
+│   │   │   │   ├── azure_provider.py
+│   │   │   │   ├── base.py
+│   │   │   │   ├── factory.py
+│   │   │   │   ├── gemini_provider.py
+│   │   │   │   └── ollama_provider.py
+│   │   │   ├── rag/             # RAG Module (chunker, vector_store, batch_config, batch_extractor)
 │   │   │   ├── document_parser.py
 │   │   │   ├── excel_writer.py
-│   │   │   └── metrics.py     # Column-based metrics calculator
-│   │   ├── api.py             # FastAPI REST & SSE streaming endpoints
-│   │   ├── mapping.py         # Excel column mapping registry
-│   │   └── schema.py          # Pydantic domain models
+│   │   │   ├── metrics.py       # Column-based metrics calculator
+│   │   │   └── ocr.py           # Tesseract OCR parser
+│   │   ├── api.py               # FastAPI REST & SSE streaming endpoints
+│   │   ├── config.py            # Centralized Pydantic settings & security
+│   │   ├── mapping.py           # Excel column mapping registry
+│   │   └── schema.py            # Pydantic domain models
 │   ├── .env.example
 │   └── requirements.txt
-├── frontend/                  # React + TailwindCSS application
+├── frontend/                    # React + TailwindCSS application
 │   ├── src/
-│   │   ├── components/        # Header, ProviderSelector, FileUpload, ProgressTracker, ProcessingStats, DownloadCard, Footer
+│   │   ├── components/          # Header, ProviderSelector, FileUpload, ProgressTracker, ProcessingStats, DownloadCard, Footer
 │   │   ├── App.jsx
 │   │   └── main.jsx
 │   ├── index.html
 │   ├── tailwind.config.js
+│   ├── vite.config.js
 │   └── package.json
 ├── .gitignore
 └── README.md

@@ -11,6 +11,8 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
         secure: false,
+        timeout: 600000,      // 10 minutes timeout for long-running LLM tasks
+        proxyTimeout: 600000
       }
     }
   }

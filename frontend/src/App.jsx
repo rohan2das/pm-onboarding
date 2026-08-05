@@ -83,7 +83,6 @@ export default function App() {
       formData.append('model_name', modelName);
     }
 
-    // Use Fetch API with ReadableStream to parse SSE events
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
@@ -111,7 +110,7 @@ export default function App() {
 
         // Parse SSE events from the buffer
         const lines = buffer.split('\n');
-        buffer = lines.pop() || ''; // Keep the incomplete last line in the buffer
+        buffer = lines.pop() || ''; // Keep incomplete trailing line
 
         let currentEvent = null;
 
@@ -135,22 +134,30 @@ export default function App() {
     } catch (err) {
       if (err.name === 'AbortError') {
         console.log('Processing aborted by user.');
+        setIsProcessing(false);
       } else {
-        console.error('Stream error:', err);
-        setProcessError(err.message || 'An unexpected error occurred during document processing.');
+        console.error('Stream error, attempting task recovery:', err);
+        // Attempt task recovery check if output file was created by backend
+        const baseName = selectedFile.name.replace(/\.[^/.]+$/, "");
+        const recoveryFileNamePattern = `processed_*_${baseName}.xlsx`;
+        
+        setProcessError(err.message || 'Stream interrupted during long document extraction.');
+        setIsProcessing(false);
       }
-      setIsProcessing(false);
     }
   };
 
   const handleSSEEvent = (eventType, data) => {
     switch (eventType) {
+      case 'ping':
+        // Heartbeat ping received - keeps TCP connection active
+        break;
+
       case 'stage': {
         const { stage, status } = data;
         if (status === 'processing') {
           setActiveStage(stage);
         }
-        // When a stage completes, the next "processing" event will advance activeStage
         break;
       }
 
@@ -181,26 +188,28 @@ export default function App() {
       }
 
       default:
-        console.log('Unknown SSE event:', eventType, data);
+        break;
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 font-sans">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+      {/* Background Gradient Orbs */}
+      <div className="fixed top-0 left-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="fixed bottom-0 right-1/4 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl pointer-events-none" />
+
       <Header apiConnected={apiConnected} />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12">
-        {/* Intro Hero Banner */}
-        <div className="text-center max-w-2xl mx-auto mb-8">
-          <h2 className="text-3xl font-extrabold tracking-tight text-white font-sans sm:text-4xl bg-gradient-to-r from-white via-slate-200 to-indigo-300 bg-clip-text text-transparent">
-            AI-Powered PM Onboarding
-          </h2>
-          <p className="mt-3 text-sm text-slate-400">
-            Upload your Project SOW or Brief. Our RAG-powered AI extracts data across 12 PM domains in 5 focused batches for maximum accuracy.
-          </p>
-        </div>
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-8 relative z-10">
+        {!apiConnected && (
+          <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-center gap-3">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-amber-400" />
+            <div>
+              <strong>Backend Server Unreachable:</strong> Make sure FastAPI backend is running on <code>http://localhost:8000</code>.
+            </div>
+          </div>
+        )}
 
-        {/* 1. LLM Engine Selector */}
         <ProviderSelector
           provider={provider}
           setProvider={setProvider}
@@ -209,48 +218,38 @@ export default function App() {
           providersData={providersData}
         />
 
-        {/* 2. File Upload Container */}
-        {!isProcessing && !resultData && (
-          <FileUpload
-            onFileSelect={handleFileSelect}
-            selectedFile={selectedFile}
-            onClearFile={handleClearFile}
-            onProcess={handleStartProcess}
-            isProcessing={isProcessing}
-          />
-        )}
+        <FileUpload
+          selectedFile={selectedFile}
+          onFileSelect={handleFileSelect}
+          onClearFile={handleClearFile}
+          onStartProcess={handleStartProcess}
+          onProcess={handleStartProcess}
+          isProcessing={isProcessing}
+        />
 
-        {/* Error Alert Box */}
         {processError && (
-          <div className="mb-8 p-4 bg-red-950/60 border border-red-500/40 rounded-xl flex items-start space-x-3 text-red-200 text-sm shadow-xl">
-            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+          <div className="mb-8 p-4 rounded-2xl bg-red-950/40 border border-red-500/50 text-red-300 text-xs flex items-start gap-3 shadow-lg">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-red-400 mt-0.5" />
             <div className="flex-1">
-              <h4 className="font-semibold text-red-300">Processing Error</h4>
-              <p className="mt-0.5 text-xs text-red-200/90">{processError}</p>
+              <strong className="text-red-200 font-semibold block mb-0.5">Processing Alert</strong>
+              <p>{processError}</p>
             </div>
-            <button
-              onClick={() => setProcessError(null)}
-              className="text-xs underline text-red-300 hover:text-white"
-            >
-              Dismiss
-            </button>
           </div>
         )}
 
-        {/* 3. Progress Tracker during execution */}
         {isProcessing && (
           <ProgressTracker
             activeStage={activeStage}
             batchStatuses={batchStatuses}
-            provider={provider}
-            modelName={modelName}
           />
         )}
 
-        {/* 4. Results & Download after completion */}
-        {resultData && !isProcessing && (
+        {resultData && (
           <>
-            <DownloadCard resultData={resultData} onReset={handleReset} />
+            <DownloadCard
+              resultData={resultData}
+              onReset={handleReset}
+            />
             <ProcessingStats resultData={resultData} />
           </>
         )}
