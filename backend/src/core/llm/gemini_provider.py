@@ -11,16 +11,21 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 from schema import MasterExcelTemplate
 
+from config import settings
+
 logger = logging.getLogger(__name__)
 
 
 class GeminiProvider(BaseLLMProvider):
     def __init__(self, api_key: str = None, model_name: str = "gemini-2.5-flash"):
-        self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
-        if not self.api_key:
+        raw_key = api_key or getattr(settings, "GEMINI_API_KEY", None) or os.environ.get("GEMINI_API_KEY")
+        if not raw_key or not str(raw_key).strip():
             raise ValueError("GEMINI_API_KEY environment variable is missing or empty.")
+        
+        self.api_key = str(raw_key).strip('"\' ')
         self.model_name = model_name
         self.client = genai.Client(api_key=self.api_key)
+        logger.info(f"Initialized GeminiProvider successfully ({self.model_name}).")
 
     def extract(self, document_text: str) -> Dict[str, Any]:
         """Single-pass extraction (legacy). Kept for backward compatibility."""

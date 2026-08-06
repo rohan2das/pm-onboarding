@@ -18,13 +18,17 @@ An end-to-end intelligent document processing application that parses Project SO
   - Retrieves only relevant document chunks per batch from ChromaDB vector store.
 * **Plug-and-Play Multi-LLM Provider Engine**:
   * **Local LLM (Ollama)**: 100% private processing with dynamic installed model selection (`llama3.1:8b`, etc.) and hardware latency hints.
-  * **Cloud API (Google Gemini 2.5 Flash)**: High-speed, high-accuracy cloud extraction.
+  * **Cloud API (Google Gemini 2.5 Flash)**: High-speed, high-accuracy cloud extraction with automatic `settings.GEMINI_API_KEY` resolution.
   * **Enterprise Cloud (Microsoft Azure OpenAI)**: Plug-and-play Azure OpenAI integration (`gpt-4o`, `gpt-4o-mini`) using structured Pydantic output parsing.
+* **Dual Dark / Light Theme System**:
+  - Seamless Dark/Light mode theme switcher toggle in the top header with `localStorage` persistence and responsive glassmorphism styling.
+* **Mobile-First Responsive Design**:
+  - Optimized layout, fluid typography, overflow prevention, and 44px+ touch targets across mobile, tablet, and desktop viewports.
 * **Resilient SSE Streaming with Heartbeats**:
   - Server-Sent Events push live progress updates to the UI.
   - Includes a 5-second SSE heartbeat ping mechanism to prevent Vite proxy and browser TCP timeouts during long document extraction passes.
 * **Security & Production Guardrails**:
-  - **Flexible Soft Auth**: Optional Bearer token authentication (`API_SECRET_KEY`) with constant-time verification (`secrets.compare_digest`).
+  - **Flexible Soft Auth**: Optional Bearer token authentication (`API_SECRET_KEY`) with constant-time verification (`secrets.compare_digest`) and header-based token entry in the UI.
   - **Upload Limits**: 25MB file size cap and strict MIME type / file extension validation (`.pdf`, `.docx`, `.doc`).
   - **CORS Protection**: Environment-controlled allowed origins.
 * **OCR-Enhanced Text Extraction**:
@@ -125,7 +129,9 @@ pm-onboarding/
 │   ├── src/
 │   │   ├── components/          # Header, ProviderSelector, FileUpload, ProgressTracker, ProcessingStats, DownloadCard, Footer
 │   │   ├── App.jsx
-│   │   └── main.jsx
+│   │   ├── main.jsx
+│   │   └── index.css
+│   ├── .env.example
 │   ├── index.html
 │   ├── tailwind.config.js
 │   ├── vite.config.js
